@@ -574,7 +574,7 @@ tr.txn-reconciled .recon-check{background:var(--green);border-color:var(--green)
   <div class="logo">
     <div class="logo-title">WealthTrack</div>
     <div class="logo-sub">v2.5.1 - William R.M.</div>
-    <div class="logo-sub" style="font-size:9px;opacity:0.6;">Built: 2026-12-05 03:52 PM EST</div>
+    <div class="logo-sub" style="font-size:9px;opacity:0.6;">Built: 2026-12-05 04:02 PM EST</div>
   </div>
   <div class="nav-section">Main</div>
   <div class="nav-item active" data-page="dashboard"><span class="nav-icon">&#9672;</span>Dashboard</div>
@@ -1383,6 +1383,8 @@ tr.txn-reconciled .recon-check{background:var(--green);border-color:var(--green)
     </div>
     <div class="alert alert-blue" style="margin-top:8px;">Payment schedule cannot be changed after creation.</div>
     <div class="modal-footer">
+    <div class="form-group"><label class="form-label">Charged to account</label><select class="form-select" id="edit-inst-account"></select></div>
+    <div class="form-group"><label class="form-label">Category</label><select class="form-select" id="edit-inst-category"></select></div>
       <button class="btn btn-ghost" id="btn-cancel-edit-inst">Cancel</button>
       <button class="btn btn-primary" id="btn-save-edit-inst">Save</button>
     </div>
@@ -2933,7 +2935,7 @@ function generatePendingTransactions(){
       description:inst.pendingLabel||inst.name,
       amount:nextPmt.amount,
       accountId:acct,
-      category:inst.category||'',
+      category:inst.category||'Buy now pay later',
       type:'expense',
       notes:'',
       expectedDate:dueStr,
@@ -4687,6 +4689,8 @@ function openEditInstallment(id){
   el('edit-inst-fee-amount').value=inst.splitPayment?inst.splitPayment.feeAmount:'';
   el('edit-inst-fee-keyword').value=inst.splitPayment?inst.splitPayment.feeKeyword:'';
   el('edit-inst-principal-keyword').value=inst.splitPayment?inst.splitPayment.principalKeyword:'';
+  fillAccountSelect('edit-inst-account', inst.chargedToAccountId||'');
+  fillCatSelect('edit-inst-category',false,inst.category||'Buy now pay later');
   openModal('modal-edit-installment');
 }
 
@@ -4700,6 +4704,8 @@ el('btn-save-edit-inst').addEventListener('click',function(){
   var inst=db.installmentPlans.find(function(x){return x.id===id;}); if(!inst) return;
   inst.name=el('edit-inst-name').value.trim()||inst.name;
   inst.provider=el('edit-inst-provider').value.trim();
+  inst.chargedToAccountId=el('edit-inst-account').value||'';
+  inst.category=el('edit-inst-category').value||'Buy now pay later';
   inst.keywords=el('edit-inst-keywords').value.split(',').map(function(k){return k.trim().toLowerCase();}).filter(Boolean);
   var pp=parseFloat(el('edit-inst-purchase-price').value)||0;
   var bc=parseFloat(el('edit-inst-borrowing-cost').value)||0;
