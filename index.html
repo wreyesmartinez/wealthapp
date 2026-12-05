@@ -574,7 +574,7 @@ tr.txn-reconciled .recon-check{background:var(--green);border-color:var(--green)
   <div class="logo">
     <div class="logo-title">WealthTrack</div>
     <div class="logo-sub">v2.5.1 - William R.M.</div>
-    <div class="logo-sub" style="font-size:9px;opacity:0.6;">Built: 2026-12-05 03:40 PM EST</div>
+    <div class="logo-sub" style="font-size:9px;opacity:0.6;">Built: 2026-12-05 03:52 PM EST</div>
   </div>
   <div class="nav-section">Main</div>
   <div class="nav-item active" data-page="dashboard"><span class="nav-icon">&#9672;</span>Dashboard</div>
@@ -2353,13 +2353,24 @@ function fillCatSelect(selectId, includeAll, selectedVal){
     var og=document.createElement('optgroup'); og.label=grp;
     db.customCategories.filter(function(c){return c.group===grp;}).forEach(function(c){
       var o=mk('option'); o.value=c.name; o.textContent=c.name;
-      if(selectedVal&&c.name===selectedVal) o.selected=true;
       og.appendChild(o);
     });
     sel.appendChild(og);
   });
-  // Explicitly set value after building — prevents silent fallback to first option
-  if(selectedVal) sel.value=selectedVal;
+  if(selectedVal){
+    // 1. Exact match
+    sel.value=selectedVal;
+    // 2. Case-insensitive fallback — find the real option name and use that
+    if(sel.value!==selectedVal){
+      var lower=selectedVal.toLowerCase();
+      var match=db.customCategories.find(function(c){return c.name.toLowerCase()===lower;});
+      if(match) sel.value=match.name;
+    }
+    // 3. Last resort: log so we can debug — leaves select on first option, visible in console
+    if(!sel.value||sel.value!==selectedVal&&!(db.customCategories.find(function(c){return c.name.toLowerCase()===selectedVal.toLowerCase();}))){
+      dbg('fillCatSelect: no match for "'+selectedVal+'" in '+db.customCategories.map(function(c){return c.name;}).join(', '));
+    }
+  }
 }
 
 // All category names as flat array
@@ -2983,6 +2994,7 @@ function confirmPending(pendId){
   el('txn-desc').value=pend.description;
   el('txn-notes').value=pend.notes||'';
   fillAccountSelect('txn-account',pend.accountId||pend.account);
+  dbg('confirmPending: category from pending="'+pend.category+'" sourceType='+pend.sourceType+' sourceId='+pend.sourceId);
   fillCatSelect('txn-category',false,pend.category);
   var typeRadio=document.querySelector('input[name="txn-type"][value="'+pend.type+'"]');
   if(typeRadio) typeRadio.checked=true;
@@ -3298,6 +3310,7 @@ el('filter-search').addEventListener('input',renderTransactions);
 
 // Add transaction modal
 function openAddTxnModal(){
+  dbg('openAddTxnModal called (NOT confirmPending)');
   el('txn-date').value=todayLocal();
   el('txn-amount').value=''; el('txn-desc').value=''; el('txn-notes').value='';
   var currentFilter=el('filter-account')?el('filter-account').value:'';
