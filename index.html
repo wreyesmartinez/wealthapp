@@ -574,7 +574,7 @@ tr.txn-reconciled .recon-check{background:var(--green);border-color:var(--green)
   <div class="logo">
     <div class="logo-title">WealthTrack</div>
     <div class="logo-sub">v2.5.1 - William R.M.</div>
-    <div class="logo-sub" style="font-size:9px;opacity:0.6;">Built: 2026-12-05 04:02 PM EST</div>
+    <div class="logo-sub" style="font-size:9px;opacity:0.6;">Built: 2026-12-05 11:30 PM EST</div>
   </div>
   <div class="nav-section">Main</div>
   <div class="nav-item active" data-page="dashboard"><span class="nav-icon">&#9672;</span>Dashboard</div>
@@ -592,7 +592,7 @@ tr.txn-reconciled .recon-check{background:var(--green);border-color:var(--green)
   <div class="nav-section">Tools</div>
   <div class="nav-item" data-page="reports"><span class="nav-icon">&#8801;</span>Reports</div>
   <div class="nav-item nav-ai" data-page="ai"><span class="nav-icon">&#10022;</span>AI Assistant</div>
-  <div class="version-badge">WealthTrack v2.5.1<br>Pending txns + Cash acct<br>Dec 5 2026 · Category + filter fixes</div>
+  <div class="version-badge">WealthTrack v2.5.1<br>Pending txns + Cash acct<br>Dec 5 2026 · CC min payment estimate</div>
   <div class="debug-toggle" id="debug-toggle">
     <div class="debug-switch"></div>
     <span>Debug mode</span>
@@ -6829,11 +6829,8 @@ function getCalEvents(year, month){
     var wsAcc=db.accounts.find(function(x){return x.id==='ws-chq';});
     var fromName=wsAcc?wsAcc.name:'Wealthsimple Chequing';
     var isEstimate=!a.gracePeriod;
-    var label=a.name+' payment due'+(isEstimate?' (~est.)':'');
 
     // Period = from previous statement close to current due date
-    // Statement closes on statementDay each month; due date = statementDay + gracePeriod
-    // So periodStart = statementDay of the month BEFORE the statement that generated this due date
     var grace=a.gracePeriod||21;
     var stDay=a.statementDay;
     var dueD=new Date(dueDate); dueD.setHours(12,0,0,0);
@@ -6844,6 +6841,18 @@ function getCalEvents(year, month){
     prevStCloseD.setMonth(prevStCloseD.getMonth()-1);
     var periodStart=prevStCloseD.toISOString().split('T')[0];
     var periodEnd=dueD.toISOString().split('T')[0];
+    // Statement period: from previous close to current close (expenses on this CC)
+    var stmtStart=prevStCloseD.toISOString().split('T')[0];
+    var stmtEnd=stCloseD.toISOString().split('T')[0];
+    // Estimate statement balance from expenses recorded on this CC in that period
+    var stmtExpenses=db.transactions.filter(function(t){
+      return t.account===a.id&&t.type==='expense'&&t.date>=stmtStart&&t.date<=stmtEnd;
+    });
+    var estimatedStmtBal=stmtExpenses.reduce(function(s,t){return s+t.amount;},0);
+    // Estimated minimum payment: 2% of balance or $10, whichever is higher (Canadian CC standard)
+    var estimatedMin=estimatedStmtBal>0?Math.max(10,Math.round(estimatedStmtBal*0.02*100)/100):0;
+    var label=a.name+' payment due'+(isEstimate?' (~est.)':'')+(estimatedMin>0?' — min ~'+fmt(estimatedMin):'');
+    dbg('detection','CC payment: '+a.name+' | stmtPeriod:'+stmtStart+'→'+stmtEnd+' | expenses:'+stmtExpenses.length+' | estBal:'+estimatedStmtBal.toFixed(2)+' | estMin:'+estimatedMin.toFixed(2));
     dbg('detection','CC green dot: '+a.name+' | id:'+a.id+' | period:'+periodStart+'→'+periodEnd);
     var incomeOnAccount=db.transactions.filter(function(t){return t.type==='income'&&t.account===a.id;});
     dbg('detection','  income txns on account: '+incomeOnAccount.length+(incomeOnAccount.length?(' | dates:'+incomeOnAccount.map(function(t){return t.date+'($'+t.amount+')'}).join(', ')):''));
@@ -6852,9 +6861,16 @@ function getCalEvents(year, month){
       if(t.account!==a.id) return false;
       return t.date>=periodStart&&t.date<=periodEnd;
     });
-    if(paymentTxns.length) dbg('detection','  MATCHED '+paymentTxns.length+' txns: '+paymentTxns.map(function(t){return t.date+' $'+t.amount;}).join(', '),true);
+    var totalPaid=paymentTxns.reduce(function(s,t){return s+t.amount;},0);
+    // Determine payment status: fully paid = paid >= 95% of estimated minimum; partial = paid something but less
+    var paymentStatus='unpaid';
+    if(paymentTxns.length){
+      if(estimatedMin<=0||totalPaid>=estimatedMin*0.95) paymentStatus='paid';
+      else paymentStatus='partial';
+    }
+    if(paymentTxns.length) dbg('detection','  MATCHED '+paymentTxns.length+' txns: '+paymentTxns.map(function(t){return t.date+' $'+t.amount;}).join(', ')+' | totalPaid:'+totalPaid.toFixed(2)+' | status:'+paymentStatus,true);
     else dbg('detection','  no match in window — income txns in window: '+db.transactions.filter(function(t){return t.type==='income'&&t.date>=periodStart&&t.date<=periodEnd;}).map(function(t){return t.date+' acct='+t.account+' $'+t.amount;}).join(' | '),false,true);
-    addEvent(dueDay,{type:'payment-due',color:'#b84040',label:label,icon:'!',accountId:a.id,fromAccount:fromName+' → '+a.name,paymentTxns:paymentTxns});
+    addEvent(dueDay,{type:'payment-due',color:'#b84040',label:label,icon:'!',accountId:a.id,fromAccount:fromName+' → '+a.name,paymentTxns:paymentTxns,paymentStatus:paymentStatus,estimatedStmtBal:estimatedStmtBal,estimatedMin:estimatedMin});
   });
 
   // Loan payment days
@@ -6953,9 +6969,10 @@ function renderCalendar(){
         var pill=mk('span','cal-pill',cfg.prefix+shortName);
         pill.style.cssText='background:'+cfg.bg+';color:'+cfg.color+';';
         pill.title=e.label;
-        // Green dot if payment was recorded
-        if(e.type==='payment-due'&&e.paymentTxns&&e.paymentTxns.length){
-          var dot=mk('span',''); dot.style.cssText='display:inline-block;width:6px;height:6px;border-radius:50%;background:#22a06b;margin-left:4px;vertical-align:middle;';
+        // Dot if payment was recorded — green=fully paid, orange=partial
+        if(e.type==='payment-due'&&e.paymentStatus&&e.paymentStatus!=='unpaid'){
+          var dotColor=e.paymentStatus==='paid'?'#22a06b':'#e07020';
+          var dot=mk('span',''); dot.style.cssText='display:inline-block;width:6px;height:6px;border-radius:50%;background:'+dotColor+';margin-left:4px;vertical-align:middle;';
           pill.appendChild(dot);
         }
         pills.appendChild(pill);
@@ -7033,19 +7050,32 @@ function renderCalDetail(evts, dateStr){
     }
     // Show payment recorded info for payment-due events
     if(e.type==='payment-due'){
+      // Estimated statement balance and minimum
+      if(e.estimatedStmtBal>0){
+        var estRow=mk('div',''); estRow.style.cssText='font-size:11px;color:var(--text3);margin-top:4px;';
+        estRow.textContent='Est. statement balance: '+fmt(e.estimatedStmtBal)+' · Est. minimum: '+fmt(e.estimatedMin)+' (2%)';
+        info.appendChild(estRow);
+      }
       if(e.paymentTxns&&e.paymentTxns.length){
         var total=e.paymentTxns.reduce(function(s,t){return s+t.amount;},0);
         var sorted=e.paymentTxns.slice().sort(function(a,b){return a.date>b.date?1:-1;});
+        var isPaid=e.paymentStatus==='paid';
+        var isPartial=e.paymentStatus==='partial';
+        var dotColor=isPaid?'#22a06b':'#e07020';
+        var textColor=isPaid?'var(--green)':'#e07020';
         var paidEl=mk('div',''); paidEl.style.cssText='font-size:11px;margin-top:5px;display:flex;align-items:center;gap:5px;';
-        var dot=mk('span',''); dot.style.cssText='display:inline-block;width:7px;height:7px;border-radius:50%;background:#22a06b;flex-shrink:0;';
+        var dot=mk('span',''); dot.style.cssText='display:inline-block;width:7px;height:7px;border-radius:50%;background:'+dotColor+';flex-shrink:0;';
         var summary;
         if(e.paymentTxns.length===1){
           summary='Payment recorded: '+fmt(sorted[0].amount)+' on '+fmtDate(sorted[0].date);
         } else {
           summary=e.paymentTxns.length+' payments recorded: '+fmt(total)+' total ('+sorted.map(function(t){return fmt(t.amount)+' on '+fmtDate(t.date);}).join(', ')+')';
         }
+        if(isPartial&&e.estimatedMin>0){
+          summary+=' — still need ~'+fmt(Math.max(0,e.estimatedMin-total))+' more';
+        }
         var paidText=mk('span','',summary);
-        paidText.style.color='var(--green)';
+        paidText.style.color=textColor;
         paidEl.appendChild(dot); paidEl.appendChild(paidText);
         info.appendChild(paidEl);
       } else {
